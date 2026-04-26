@@ -1,0 +1,420 @@
+  Задание: Разработка клиент-серверного приложения «Администрации городского округа город Фролово»
+1. Описание предметной области
+Вы разрабатываете интернет-сайт для администрации городского округа город Фролово.
+Основной бизнес-процесс: Житель (или представитель организации) пишет обращение в администрацию города через форму на сайте. Сотрудник администрации видит поступившие обращения в панели управления сайта (админ-панели) и может изменять их статус (принято, в работе, выполнено, отклонено и т.д.). Обращения могут быть как публичными (жалобы, предложения, вопросы), так и персональными (с привязкой к авторизованному пользователю).
+Основные сущности
+Бизнес-правила
+Нельзя отправить обращение без заполнения обязательных полей: тема, текст обращения, категория, согласие на обработку персональных данных.
+При отправке обращения неавторизованным пользователем (гостем):
+Поля «ФИО», «email», «телефон» обязательны для заполнения в форме обратной связи.
+После отправки создаётся запись в базе обращений, но пользователь не сможет отслеживать статус без регистрации.
+При отправке обращения авторизованным пользователем:
+Данные подтягиваются из его профиля (ФИО, email, телефон).
+Обращение привязывается к учётной записи пользователя.
+Пользователь может отслеживать статус обращения в личном кабинете («Мои обращения»).
+Только авторизованные пользователи могут:
+Отслеживать статус своих обращений.
+Получать уведомления об изменении статуса (на email и/или в личный кабинет).
+Отзывать обращение (только если оно ещё не передано в работу).
+Просматривать историю переписки по обращению.
+Предлагать события / идеи через специальную форму.
+Статусы обращений (жизненный цикл):
+Новая – только что создана, не назначена ответственному.
+На рассмотрении – принята модератором, распределена по подразделению.
+Требуется уточнение – администратор запросил дополнительную информацию у пользователя.
+В работе у исполнителя – закреплена за сотрудником.
+Подготовлен ответ – ответ сформирован, ожидает подписи.
+Закрыто – ответ дан, обращение завершено.
+Отклонено – обращение не соответствует тематике или содержит некорректную информацию.
+Отозвано пользователем – пользователь сам отозвал обращение (до этапа «В работе у исполнителя»).
+При изменении статуса обращения:
+В журнал истории добавляется запись (кто, когда, с какого на какой статус, комментарий).
+Пользователю отправляется уведомление (email + в личный кабинет), если включена подписка.
+Если статус «Требуется уточнение» – пользователь может добавить комментарий или приложить дополнительные файлы.
+Фильтрация обращений в личном кабинете пользователя:
+По статусу (активные / закрытые).
+По дате создания (за неделю, месяц, год).
+По категории.
+Только пользователи с ролью «Модератор обращений» или «Администратор сайта» могут:
+Просматривать все обращения.
+Изменять статусы обращений.
+Назначать исполнителя (сотрудника администрации) на обращение.
+Оставлять внутренние комментарии (не видимые пользователю).
+Отправлять официальный ответ пользователю.
+Только пользователи с ролью «Редактор контента» могут:
+Публиковать новости, события, достопримечательности, документы.
+Редактировать разделы сайта (о городе, справочная информация).
+Пользователи с ролью «Представитель организации» дополнительно могут:
+Редактировать карточку своего предприятия в разделе «Предприятия» (после модерации).
+Подавать заявки на размещение официальной информации от лица организации.
+Видеть в личном кабинете блок «Мой куратор» – закреплённого сотрудника администрации.
+Все обращения и ответы сохраняются в системе бессрочно.
+Пользователь может просматривать свои закрытые обращения в архиве.
+Администратор может экспортировать обращения в PDF/Excel.
+
+2. Требования к базе данных
+СУБД на выбор: PostgreSQL (рекомендуется) или MySQL.
+Схема БД (упрощённая)
+sql
+-- 1. Справочные таблицы
+CREATE TABLE roles (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(50) NOT NULL UNIQUE  -- citizen, moderator, admin
+);
+-- Статусы обращений
+CREATE TABLE appeal_statuses (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(50) NOT NULL UNIQUE  -- new, in_progress, completed, cancelled
+);
+-- Категории обращений
+CREATE TABLE appeal_categories (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(100) NOT NULL UNIQUE,
+    description TEXT
+);
+
+-- 2. Пользователи (для JWT авторизации)
+CREATE TABLE users (
+    id SERIAL PRIMARY KEY,
+    email VARCHAR(200) UNIQUE NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    full_name VARCHAR(200),
+    phone VARCHAR(20),
+    role_id INT REFERENCES roles(id) DEFAULT 1,  -- 1 = citizen
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+-- 3. Обращения граждан (главная сущность)
+CREATE TABLE appeals (
+    id SERIAL PRIMARY KEY,
+    user_id INT REFERENCES users(id) ON DELETE SET NULL,
+    category_id INT REFERENCES appeal_categories(id),
+    status_id INT REFERENCES appeal_statuses(id) DEFAULT 1,
+    title VARCHAR(300) NOT NULL,
+    content TEXT NOT NULL,
+    response_text TEXT,                    -- ответ администрации
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+-- 4. Вложения к обращениям (файлы)
+CREATE TABLE attachments (
+    id SERIAL PRIMARY KEY,
+    appeal_id INT REFERENCES appeals(id) ON DELETE CASCADE,
+    file_name VARCHAR(255) NOT NULL,
+    file_path VARCHAR(500) NOT NULL
+);
+-- 5. История изменения статусов
+CREATE TABLE appeal_status_logs (
+    id SERIAL PRIMARY KEY,
+    appeal_id INT REFERENCES appeals(id) ON DELETE CASCADE,
+    old_status_id INT REFERENCES appeal_statuses(id),
+    new_status_id INT REFERENCES appeal_statuses(id),
+    changed_by INT REFERENCES users(id),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+); 
+-- 1. Справочные таблицы
+-- Роли пользователей
+CREATE TABLE roles (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(50) NOT NULL UNIQUE  -- citizen, moderator, admin
+);
+-- Статусы обращений
+CREATE TABLE appeal_statuses (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(50) NOT NULL UNIQUE  -- new, in_progress, completed, cancelled
+);
+-- Категории обращений
+CREATE TABLE appeal_categories (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(100) NOT NULL UNIQUE,
+    description TEXT
+);
+-- 2. Пользователи (для JWT авторизации)
+CREATE TABLE users (
+    id SERIAL PRIMARY KEY,
+    email VARCHAR(200) UNIQUE NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    full_name VARCHAR(200),
+    phone VARCHAR(20),
+    role_id INT REFERENCES roles(id) DEFAULT 1,  -- 1 = citizen
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 3. Обращения граждан (главная сущность)
+CREATE TABLE appeals (
+    id SERIAL PRIMARY KEY,
+    user_id INT REFERENCES users(id) ON DELETE SET NULL,
+    category_id INT REFERENCES appeal_categories(id),
+    status_id INT REFERENCES appeal_statuses(id) DEFAULT 1,
+    title VARCHAR(300) NOT NULL,
+    content TEXT NOT NULL,
+    response_text TEXT,                    -- ответ администрации
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+-- 4. Вложения к обращениям (файлы)
+CREATE TABLE attachments (
+    id SERIAL PRIMARY KEY,
+    appeal_id INT REFERENCES appeals(id) ON DELETE CASCADE,
+    file_name VARCHAR(255) NOT NULL,
+    file_path VARCHAR(500) NOT NULL
+);
+-- 5. История изменения статусов
+CREATE TABLE appeal_status_logs (
+    id SERIAL PRIMARY KEY,
+    appeal_id INT REFERENCES appeals(id) ON DELETE CASCADE,
+    old_status_id INT REFERENCES appeal_statuses(id),
+    new_status_id INT REFERENCES appeal_statuses(id),
+    changed_by INT REFERENCES users(id),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+Задача студента:
+Создать БД, написать миграции (через Django models) или вручную через SQL.
+
+3. Сервер на Django REST Framework (DRF)
+3.1 Функциональные требования к API
+3.2 Требования к реализации сервера
+Использовать Django REST Framework.
+Настроить JWT-аутентификацию (djangorestframework-simplejwt).
+Разграничить права:
+Администратор (is_staff) — полный CRUD обращений, управление категориями, просмотр всех обращений, изменение любых статусов, удаление любых обращений.
+Модератор обращений — просмотр всех обращений, изменение статусов, добавление официальных ответов, просмотр статистики. Не может удалять обращения.
+Обычный пользователь (житель / представитель организации) — создание обращений, просмотр только своих обращений, редактирование своего обращения (до статуса "в работе"), добавление файлов к своему обращению, отзыв обращения (до статуса "в работе").
+Гость (неавторизованный) — создание обращения (с заполнением ФИО, email, телефона), просмотр публичных ответов на обращения (если статус "завершено" и обращение не анонимное).
+При создании обращения автоматически:
+Присваивать статус "new" (новая).
+Если пользователь авторизован — подтягивать его ФИО, email, телефон из профиля.
+Если пользователь не авторизован (гость) — сохранять переданные вручную поля: author_name, author_email, author_phone.
+Генерировать регистрационный номер обращения (можно использовать id).
+Сохранять дату создания.
+Проверять, что тема и текст обращения не пустые (фронт-валидация + валидация на сервере).
+Прикреплять файлы (если есть) к обращению.
+При изменении статуса обращения (через /api/appeals/{id}/status/):
+Создавать запись в истории статусов (appeal_status_logs).
+Если статус меняет модератор/админ — можно добавить комментарий.
+Если статус меняется на "completed" (завершено) — сохранять текущую дату как дату завершения.
+Если статус меняется на "in_progress" (в работе) — можно назначить ответственного исполнителя (опционально).
+Отправлять уведомление пользователю (в личный кабинет + email) об изменении статуса.
+При добавлении официального ответа (через /api/appeals/{id}/response/):
+Сохранять текст ответа в поле response_text.
+Сохранять дату ответа в responded_at.
+Менять статус обращения на "completed" (если ответ финальный) или оставить "in_progress" (если требуется дополнительная проверка).
+Отправлять уведомление пользователю.
+При удалении или отзыве обращения:
+Обычный пользователь может отозвать своё обращение только если статус "new" или "under_review" (не "in_progress" и не "completed").
+Администратор может удалить любое обращение (полностью из БД).
+При удалении обращения все вложения также удаляются (каскадно).
+Фильтрация обращений (для эндпоинта /api/appeals/):
+По статусу (?status=new).
+По категории (?category=1).
+По дате создания (?created_after=2024-01-01&created_before=2024-12-31).
+По поиску в теме/тексте (?search=благоустройство).
+Пагинация (по 20 обращений на страницу).
+Написать тесты для CRUD операций (минимум для модели Appeal):
+Создание обращения авторизованным пользователем.
+Создание обращения гостем.
+Просмотр списка обращений (пользователь видит только свои).
+Изменение статуса модератором.
+Отзыв обращения пользователем.
+Проверка прав доступа (неавторизованный не может изменить статус).
+3.3 Проверка CRUD через инструменты
+Студент должен продемонстрировать работу API через:
+Postman (коллекция запросов)
+DRF Browsable API
+Или curl команды
+Пример проверки:
+bash
+# 1. Получение JWT токена (регистрация или авторизация)
+# Регистрация нового пользователя
+curl -X POST http://localhost:8000/api/register/ \
+  -H "Content-Type: application/json" \
+  -d '{
+    "email": "ivan@example.com",
+    "password": "securepass123",
+    "full_name": "Иванов Иван Иванович",
+    "phone": "+7(900)123-45-67"
+  }'
+# Получение токена
+curl -X POST http://localhost:8000/api/token/ \
+  -H "Content-Type: application/json" \
+  -d '{"email":"ivan@example.com","password":"securepass123"}'
+# Ответ: {"access":"<токен>","refresh":"..."}
+# 2. Создание обращения (авторизованный пользователь)
+curl -X POST http://localhost:8000/api/appeals/ \
+  -H "Authorization: Bearer <access_token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Яма на улице Ленина",
+    "content": "Возле дома №15 большая яма, опасно для пешеходов",
+    "category_id": 1
+  }'
+# 3. Получение списка обращений текущего пользователя
+curl -X GET http://localhost:8000/api/my-appeals/ \
+  -H "Authorization: Bearer <access_token>"
+# 4. Изменение статуса обращения (модератор/админ)
+curl -X PATCH http://localhost:8000/api/appeals/1/status/ \
+  -H "Authorization: Bearer <admin_token>" \
+  -H "Content-Type: application/json" \
+-d '{"status_id": 2, "comment": "Принято в работу"}'
+# 5. Добавление официального ответа (модератор/админ)
+curl -X POST http://localhost:8000/api/appeals/1/response/ \
+  -H "Authorization: Bearer <admin_token>" \
+  -H "Content-Type: application/json" \
+  -d '{"response_text": "Яму засыплем до пятницы"}'
+# 6. Получение деталей обращения (пользователь видит своё)
+curl -X GET http://localhost:8000/api/appeals/1/ \
+  -H "Authorization: Bearer <access_token>"
+# 7. Получение списка обращений с фильтрацией (модератор/админ)
+curl -X GET "http://localhost:8000/api/appeals/?status=new&category=1" \
+  -H "Authorization: Bearer <admin_token>"
+# 8. Отзыв обращения пользователем (только если статус new или under_review)
+curl -X DELETE http://localhost:8000/api/appeals/1/ \
+  -H "Authorization: Bearer <access_token>"
+
+4. Клиент на Vue 3
+4.1 Страницы приложения
+4.2 Технологический стек клиента
+Vue 3 (Composition API)
+Pinia (управление состоянием: аутентификация, обращения, категории, уведомления)
+Vue Router (навигация)
+Axios (запросы к API, интерсепторы для JWT)
+Vite (сборка)
+4.3 State Management (Pinia)
+Минимальные сторы:
+Auth Store — логин, регистрация, логаут, хранение токенов (access/refresh), информация о текущем пользователе (роль, ФИО, email).
+Appeal Store — список обращений (мои или все для администратора), текущее обращение (детали), создание обращения, обновление статуса, добавление ответа, удаление/отзыв обращения. Фильтры и пагинация.
+Category Store — список категорий обращений (загружается с API, кэшируется).
+Notification Store — уведомления для пользователя (например, об изменении статуса обращения, новые сообщения). Интеграция с WebSocket (опционально) или периодический опрос API.
+4.4 Основной процесс: Оформление заявки
+Сценарий:
+Пользователь (авторизованный или гость) заходит на главную страницу или на страницу «Создать обращение».
+Заполняет форму:
+Обязательные поля: тема, текст, категория.
+Для авторизованного пользователя: ФИО, email, телефон подтягиваются из профиля, не редактируются.
+Для гостя: поля ФИО, email, телефон отображаются и обязательны для заполнения.
+Прикрепление файлов (опционально).
+Чекбокс согласия на обработку персональных данных (обязателен).
+CAPTCHA (только для гостей).
+После отправки формы:
+Валидация на клиенте (все поля заполнены, email корректен, файлы не превышают лимит).
+Отправка POST-запроса на /api/appeals/ с данными формы и файлами (multipart/form-data).
+При успехе: перенаправление на страницу «Мои обращения» (для авторизованных) или на главную страницу с сообщением «Ваше обращение принято. Для отслеживания статуса зарегистрируйтесь» (для гостей).
+При ошибке: отображение сообщения об ошибке (например, «Неверная CAPTCHA»).
+Авторизованный пользователь видит созданное обращение в списке «Мои обращения» со статусом «new» (новая).
+В личном кабинете пользователь может отслеживать изменение статуса и читать ответ администрации.
+4.5 Дополнительные сценарии
+Изменение статуса обращения (для модератора/админа): отдельная страница или модальное окно с выбором статуса и комментарием. Отправка PATCH-запроса на /api/appeals/{id}/status/.
+Добавление ответа администратора: форма на странице деталей обращения (доступна только модератору/админу). POST-запрос на /api/appeals/{id}/response/.
+Отзыв обращения пользователем: кнопка «Отозвать» на странице деталей (доступна, если статус не «in_progress», «completed», «cancelled»). DELETE-запрос на /api/appeals/{id}/.
+Фильтрация и поиск на странице «Мои обращения»: по статусу, по дате, по тексту (поиск). Использование query-параметров в запросе к API.
+4.6 Защита маршрутов (Vue Router)
+Публичные маршруты: /, /appeals/create, /login, /register, /appeals/public/:id (для просмотра публичных ответов).
+Приватные маршруты: /appeals/my, /appeals/:id (только свои) – требуют авторизации.
+Маршруты для модератора/админа: /admin/appeals, /admin/appeals/:id – требуют наличия роли moderator или admin.
+Перехватчик в router: проверка наличия JWT и прав, при отсутствии – редирект на /login.
+4.7 Работа с файлами
+При создании обращения: загрузка файлов через multipart/form-data (использовать FormData в Axios).
+Отображение прикреплённых файлов в деталях обращения: ссылки на скачивание (получаем из API поля file_path или file_url).
+Ограничения на клиенте: максимальный размер файла (например, 10 МБ), допустимые расширения (jpg, png, pdf, docx).
+
+5. Этапы выполнения (как в web-студии)
+Общий срок: 14 дней (2 недели) при работе команды 2–3 человека.
+
+6. Критерии оценки (максимум 100 баллов)
+Дополнительные баллы (+10):
+Реализована админ-панель для управления товарами и статусами заказов на Vue (без Django Admin).
+Добавлена фильтрация товаров по цене и категориям на клиенте.
+Пагинация на сервере и клиенте.
+
+7. Результат сдачи
+Студент предоставляет:
+Ссылку на GitHub-репозиторий с:
+Папкой backend (Django проект)
+Папкой frontend (Vue проект)
+Файлом README.md с инструкцией по установке и запуску
+Дампом БД (файл .sql или фикстуры Django)
+Видео-демонстрацию (3–5 минут), где показано:
+Запуск сервера и клиента
+Регистрация нового пользователя
+Просмотр товаров, добавление в корзину
+Оформление заявки
+Просмотр истории заявок в личном кабинете
+(Для админа) изменение статуса заявки
+Postman коллекцию (экспорт) для проверки API.
+
+8. Полезные команды для старта
+Бэкенд (DRF)
+bash
+# Создание виртуального окружения
+python -m venv venv
+source venv/bin/activate  # или venv\Scripts\activate на Windows
+
+# Установка зависимостей
+pip install django djangorestframework djangorestframework-simplejwt psycopg2-binary django-cors-headers
+
+# Создание проекта
+django-admin startproject sportmaster_backend
+cd sportmaster_backend
+python manage.py startapp api
+
+# Настройки БД в settings.py (пример для PostgreSQL)
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': 'sportmaster_db',
+        'USER': 'postgres',
+        'PASSWORD': 'password',
+        'HOST': 'localhost',
+        'PORT': '5432',
+    }
+}
+Фронтенд (Vue 3)
+bash
+npm create vite@latest sportmaster_frontend -- --template vue
+cd sportmaster_frontend
+npm install
+npm install axios pinia vue-router
+
+9. Пример минимальной структуры сервера (модели)
+python
+# api/models.py
+from django.db import models
+from django.contrib.auth.models import User
+
+class Category(models.Model):
+    name = models.CharField(max_length=100)
+    description = models.TextField(blank=True)
+
+class Product(models.Model):
+    name = models.CharField(max_length=200)
+    description = models.TextField()
+    price = models.DecimalField(max_digits=10, decimal_places=2)
+    stock = models.PositiveIntegerField(default=0)
+    category = models.ForeignKey(Category, on_delete=models.CASCADE)
+    image_url = models.URLField(blank=True)
+
+class Order(models.Model):
+    STATUS_CHOICES = [
+        ('new', 'Новая'),
+        ('processing', 'В обработке'),
+        ('shipped', 'Отправлена'),
+        ('completed', 'Завершена'),
+        ('cancelled', 'Отменена'),
+    ]
+    customer = models.ForeignKey(User, on_delete=models.CASCADE)
+    order_date = models.DateTimeField(auto_now_add=True)
+    total_amount = models.DecimalField(max_digits=10, decimal_places=2)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='new')
+
+class OrderItem(models.Model):
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='items')
+    product = models.ForeignKey(Product, on_delete=models.CASCADE)
+    quantity = models.PositiveIntegerField()
+    price_at_order = models.DecimalField(max_digits=10, decimal_places=2)
+
+Итоговое замечание для студента
+Это задание моделирует реальный проект в коммерческой разработке. Ваша цель — не просто написать код, а продумать бизнес-логику, обеспечить безопасность (JWT, права доступа) и сделать удобный интерфейс.
+При защите будьте готовы ответить на вопросы:
+Почему выбрали PostgreSQL/MySQL?
+Как гарантируете целостность данных при оформлении заказа (транзакции)?
+Что произойдёт, если два пользователя одновременно закажут последний товар?
+Как масштабировать приложение до 1000 заказов в день?
